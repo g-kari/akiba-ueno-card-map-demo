@@ -3,7 +3,7 @@
 全国38駅の周辺に生成した架空の11,000店舗を使った、店舗検索と地図表示のサービスです。実店舗の案内には使えません。
 公開先: https://akiba.0g0.xyz
 
-- 店名・エリアで切り替えて検索し、店舗タイプで絞り込めます。地図は国土地理院タイル＋MapLibre GL JS、読み込めない環境では同梱の略図にフォールバックします。第三者のライセンスと出典は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にまとめています。
+- 店名・エリアで切り替えて検索し、店舗タイプで絞り込めます。地図は国土地理院タイル／OpenStreetMapタイル（画面左上のボタンで切替、選択は保存されます）＋MapLibre GL JS、読み込めない環境では同梱の略図にフォールバックします。第三者のライセンスと出典は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) にまとめています。
 - 店舗データは `generate-stores.mjs` が決定的に生成する合成データです（実在の店舗ディレクトリ等からの転載ではありません）。
 - 店舗データはサーバー（Cloudflare D1）で管理します。検索画面は誰でも使えます。
 - 店舗の追加・編集・削除は店舗管理画面から行い、**0g0-id のログインが必須**です。未ログインでは管理画面に入れません。
@@ -96,4 +96,4 @@ Worker のシークレット `SLACK_WEBHOOK_URL`（Slack Incoming Webhook の UR
 
 ## ライセンス
 
-MIT License（[LICENSE](LICENSE)）。地図タイルは国土地理院タイルを利用しています（出典は画面内に表示）。
+MIT License（[LICENSE](LICENSE)）。地図タイルは国土地理院タイルと OpenStreetMap タイルを利用しています（出典は画面内に表示）。

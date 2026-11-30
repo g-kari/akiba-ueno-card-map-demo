@@ -10,6 +10,11 @@ const modes=[...document.querySelectorAll('input[name="mode"]')];
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
 const state={type:"all",mode:"place",query:"",selected:null};
 let rows=[],filtered=[],map=null,mapReady=false,buttons=[];
+// Base map choice: "gsi" (国土地理院・淡色地図) or "osm" (OpenStreetMap).
+// Both raster layers live in a single style and only their visibility is
+// toggled, so the pin/selection layers above them are never rebuilt.
+// The choice is kept in localStorage so the next visit opens on it.
+let baseMap="gsi";try{if(localStorage.getItem("akiba-basemap")==="osm")baseMap="osm"}catch{/* storage unavailable */}
 // Viewport-driven loading: `rows` only ever holds the stores for the
 // current map view (or the focused station). `serverTotal` is the number
 // of stores inside the current view before the page cap, so a truncated
@@ -191,8 +196,40 @@ $("#toolbar-reset").addEventListener("click",clear);
 addEventListener("hashchange",async()=>{if(location.hash==="#manage")return;if(!$("#map-view").hidden&&map)map.resize();const hid=new URLSearchParams(location.hash.slice(1)).get("shop");state.selected=hid&&rows.some(r=>r.id===hid)?hid:null;if(hid&&!state.selected){try{const one=await fetchStores({id:hid});if(one.rows.length){rows=[...rows,...one.rows];state.selected=hid;state.query="";state.type="all";els.q.value="";radios[0].checked=true;refresh();return;}}catch{/* keep the current view */}}if(state.selected&&!filtered.some(x=>x.id===state.selected)){state.query="";state.type="all";els.q.value="";radios[0].checked=true;refresh()}else updateSelection()});
 function liveMap(){try{
 if(!window.maplibregl)return;
-map=new maplibregl.Map({container:els.tiles,style:{version:8,glyphs:"https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",sources:{gsi:{type:"raster",tiles:["https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png"],tileSize:256,minzoom:5,maxzoom:18},"store-pins":{type:"geojson",data:{type:"FeatureCollection",features:[]}},"selected-pin":{type:"geojson",data:{type:"FeatureCollection",features:[]}}},layers:[{id:"gsi",type:"raster",source:"gsi"},{id:"pins-selected",type:"circle",source:"selected-pin",paint:{"circle-radius":21,"circle-opacity":0,"circle-stroke-color":"#9d222b","circle-stroke-width":3}},{id:"pins-circle",type:"circle",source:"store-pins",paint:{"circle-radius":17,"circle-color":["match",["get","kind"],"play","#543e84","retail","#195a48","group","#272d37","#22466d"],"circle-stroke-color":"#ffffff","circle-stroke-width":2}},{id:"pins-label",type:"symbol",source:"store-pins",layout:{"text-field":["get","label"],"text-font":["Noto Sans Bold"],"text-size":11,"text-allow-overlap":true,"text-ignore-placement":true},paint:{"text-color":"#ffffff"}}]},bounds:region,fitBoundsOptions:{padding:48},minZoom:3,maxZoom:18,attributionControl:false,dragRotate:false,pitchWithRotate:false,scrollZoom:false});
+map=new maplibregl.Map({container:els.tiles,style:{version:8,glyphs:"https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",sources:{gsi:{type:"raster",tiles:["https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png"],tileSize:256,maxzoom:18,attribution:"国土地理院タイル"},osm:{type:"raster",tiles:["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],tileSize:256,maxzoom:19,attribution:"© OpenStreetMap contributors"},"store-pins":{type:"geojson",data:{type:"FeatureCollection",features:[]}},"selected-pin":{type:"geojson",data:{type:"FeatureCollection",features:[]}}},layers:[{id:"gsi",type:"raster",source:"gsi",layout:{visibility:baseMap==="gsi"?"visible":"none"}},{id:"osm",type:"raster",source:"osm",layout:{visibility:baseMap==="osm"?"visible":"none"}},{id:"pins-selected",type:"circle",source:"selected-pin",paint:{"circle-radius":21,"circle-opacity":0,"circle-stroke-color":"#9d222b","circle-stroke-width":3}},{id:"pins-circle",type:"circle",source:"store-pins",paint:{"circle-radius":17,"circle-color":["match",["get","kind"],"play","#543e84","retail","#195a48","group","#272d37","#22466d"],"circle-stroke-color":"#ffffff","circle-stroke-width":2}},{id:"pins-label",type:"symbol",source:"store-pins",layout:{"text-field":["get","label"],"text-font":["Noto Sans Bold"],"text-size":11,"text-allow-overlap":true,"text-ignore-placement":true},paint:{"text-color":"#ffffff"}}]},bounds:region,fitBoundsOptions:{padding:48},minZoom:3,maxZoom:18,attributionControl:false,dragRotate:false,pitchWithRotate:false,scrollZoom:false});
 map.touchZoomRotate.disableRotation();map.addControl(new maplibregl.NavigationControl({showCompass:false}),"top-right");
+// Base-map switch control (top-left): flips the visibility of the two
+// raster layers and swaps the attribution line. The style itself is
+// never replaced, so pins, the selection ring and the detail panel
+// keep their state across a switch.
+const baseButtons={};
+function renderAttribution(){
+  if(baseMap==="osm")els.source.replaceChildren("出典：",node("a","© OpenStreetMap contributors",{href:"https://www.openstreetmap.org/copyright",target:"_blank",rel:"noopener noreferrer"})," ／ 地図ライブラリ: MapLibre GL JS ／ 店舗は架空のサンプルです");
+  else els.source.replaceChildren("出典：",node("a","国土地理院タイル",{href:"https://maps.gsi.go.jp/development/ichiran.html",target:"_blank",rel:"noopener noreferrer"})," ／ 地図ライブラリ: MapLibre GL JS ／ 店舗は架空のサンプルです");
+}
+function setBase(next){
+  if(next!=="gsi"&&next!=="osm")return;
+  baseMap=next;
+  try{localStorage.setItem("akiba-basemap",next)}catch{/* storage unavailable */}
+  map.setLayoutProperty("gsi","visibility",next==="gsi"?"visible":"none");
+  map.setLayoutProperty("osm","visibility",next==="osm"?"visible":"none");
+  for(const [key,b] of Object.entries(baseButtons))b.setAttribute("aria-pressed",String(key===next));
+  if(mapReady)renderAttribution();
+  else{probeOk=false;probe.src=baseTile(next)}
+}
+class BaseControl{
+  onAdd(){
+    const wrap=node("div",null,{class:"maplibregl-ctrl maplibregl-ctrl-group basemap-switch",role:"group","aria-label":"地図の種類"});
+    for(const [key,label] of [["gsi","地理院"],["osm","OSM"]]){
+      const b=node("button",label,{type:"button","aria-pressed":String(baseMap===key)});
+      b.addEventListener("click",()=>setBase(key));
+      baseButtons[key]=b;wrap.append(b);
+    }
+    this._wrap=wrap;return wrap;
+  }
+  onRemove(){this._wrap.remove()}
+}
+map.addControl(new BaseControl(),"top-left");
 let lastPinTap=0;
 function onPinTap(e){
   const stamp=e.originalEvent?e.originalEvent.timeStamp:0;
@@ -206,14 +243,15 @@ map.on("click","pins-circle",onPinTap);
 map.on("click","pins-label",onPinTap);
 map.on("mouseenter","pins-circle",()=>{map.getCanvas().style.cursor="pointer"});
 map.on("mouseleave","pins-circle",()=>{map.getCanvas().style.cursor=""});
-function reveal(){if(mapReady)return;mapReady=true;els.tiles.removeAttribute("aria-hidden");els.box.classList.add("live");els.source.replaceChildren("出典：",node("a","国土地理院タイル",{href:"https://maps.gsi.go.jp/development/ichiran.html",target:"_blank",rel:"noopener noreferrer"})," ／ 地図ライブラリ: MapLibre GL JS ／ 店舗は架空のサンプルです");els.fallback.replaceChildren();rebuildPins();updateSelection();if(!moveHooked){moveHooked=true;map.on("moveend",onMoveEnd);}syncFromMap()}
+function reveal(){if(mapReady)return;mapReady=true;els.tiles.removeAttribute("aria-hidden");els.box.classList.add("live");renderAttribution();els.fallback.replaceChildren();rebuildPins();updateSelection();if(!moveHooked){moveHooked=true;map.on("moveend",onMoveEnd);}syncFromMap()}
 let probeOk=false, settled=false;
 const probe=new Image(), [lon,lat]=[139.774,35.707], z=14, n=2**z, rad=lat*Math.PI/180;
 const tx=Math.floor((lon+180)/360*n),ty=Math.floor((1-Math.asinh(Math.tan(rad))/Math.PI)/2*n);
-probe.onload=()=>{probeOk=true;if(settled&&map.isSourceLoaded("gsi"))reveal()};
-probe.src="https://cyberjapandata.gsi.go.jp/xyz/pale/"+z+"/"+tx+"/"+ty+".png";
-map.on("idle",()=>{settled=true;if(probeOk&&map.isSourceLoaded("gsi"))reveal()});
-map.on("sourcedata",e=>{if(e.sourceId==="gsi"&&e.tile?.state==="loaded")reveal()});
+const baseTile=key=>key==="osm"?"https://tile.openstreetmap.org/"+z+"/"+tx+"/"+ty+".png":"https://cyberjapandata.gsi.go.jp/xyz/pale/"+z+"/"+tx+"/"+ty+".png";
+probe.onload=()=>{probeOk=true;if(settled&&map.isSourceLoaded(baseMap))reveal()};
+probe.src=baseTile(baseMap);
+map.on("idle",()=>{settled=true;if(probeOk&&map.isSourceLoaded(baseMap))reveal()});
+map.on("sourcedata",e=>{if(e.sourceId===baseMap&&e.tile?.state==="loaded")reveal()});
 }catch{/* Use the local schematic when WebGL is unavailable. */}}
 let mapRequested=false;
 function loadMap(){if(mapRequested)return;mapRequested=true;const css=node("link",null,{rel:"stylesheet",href:"https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css"});document.head.append(css);const js=node("script",null,{src:"https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"});js.onload=()=>{if(css.sheet)liveMap();else css.onload=liveMap};document.head.append(js)}
