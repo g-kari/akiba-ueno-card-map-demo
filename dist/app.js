@@ -10,6 +10,22 @@ const modes=[...document.querySelectorAll('input[name="mode"]')];
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
 const state={type:"all",mode:"place",query:"",selected:null};
 let rows=[],filtered=[],map=null,mapReady=false,buttons=[];
+// Base map registry. The raster bases (地理院 / OSM / OpenTopoMap) share
+// one inline style and are toggled by layer visibility; OpenFreeMap is a
+// hosted vector style, so switching to or from it swaps the whole style
+// and re-adds the pin layers (pin data is restored on style.load).
+// The choice is kept in localStorage so the next visit opens on it.
+// Only bases whose terms were verified to allow commercial use with
+// attribution (and no API key) are listed here.
+const BASEMAPS={
+  gsi:{label:"地理院"},
+  osm:{label:"OSM"},
+  opentopomap:{label:"地形図（OpenTopoMap）"},
+  openfreemap:{label:"OpenFreeMap"}
+};
+const OFM_STYLE_URL="https://tiles.openfreemap.org/styles/liberty";
+let baseMap="gsi";try{const saved=localStorage.getItem("akiba-basemap");if(saved&&BASEMAPS[saved])baseMap=saved}catch{/* storage unavailable */}
+function saveBase(){try{localStorage.setItem("akiba-basemap",baseMap)}catch{/* storage unavailable */}}
 // Viewport-driven loading: `rows` only ever holds the stores for the
 // current map view (or the focused station). `serverTotal` is the number
 // of stores inside the current view before the page cap, so a truncated
@@ -189,10 +205,90 @@ stations.forEach(b=>b.addEventListener("click",()=>{
 $("#reset").addEventListener("click",clear);
 $("#toolbar-reset").addEventListener("click",clear);
 addEventListener("hashchange",async()=>{if(location.hash==="#manage")return;if(!$("#map-view").hidden&&map)map.resize();const hid=new URLSearchParams(location.hash.slice(1)).get("shop");state.selected=hid&&rows.some(r=>r.id===hid)?hid:null;if(hid&&!state.selected){try{const one=await fetchStores({id:hid});if(one.rows.length){rows=[...rows,...one.rows];state.selected=hid;state.query="";state.type="all";els.q.value="";radios[0].checked=true;refresh();return;}}catch{/* keep the current view */}}if(state.selected&&!filtered.some(x=>x.id===state.selected)){state.query="";state.type="all";els.q.value="";radios[0].checked=true;refresh()}else updateSelection()});
-function liveMap(){try{
+function liveMap(){
 if(!window.maplibregl)return;
-map=new maplibregl.Map({container:els.tiles,style:{version:8,glyphs:"https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",sources:{gsi:{type:"raster",tiles:["https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png"],tileSize:256,minzoom:5,maxzoom:18},"store-pins":{type:"geojson",data:{type:"FeatureCollection",features:[]}},"selected-pin":{type:"geojson",data:{type:"FeatureCollection",features:[]}}},layers:[{id:"gsi",type:"raster",source:"gsi"},{id:"pins-selected",type:"circle",source:"selected-pin",paint:{"circle-radius":21,"circle-opacity":0,"circle-stroke-color":"#9d222b","circle-stroke-width":3}},{id:"pins-circle",type:"circle",source:"store-pins",paint:{"circle-radius":17,"circle-color":["match",["get","kind"],"play","#543e84","retail","#195a48","group","#272d37","#22466d"],"circle-stroke-color":"#ffffff","circle-stroke-width":2}},{id:"pins-label",type:"symbol",source:"store-pins",layout:{"text-field":["get","label"],"text-font":["Noto Sans Bold"],"text-size":11,"text-allow-overlap":true,"text-ignore-placement":true},paint:{"text-color":"#ffffff"}}]},bounds:region,fitBoundsOptions:{padding:48},minZoom:3,maxZoom:18,attributionControl:false,dragRotate:false,pitchWithRotate:false,scrollZoom:false});
+if(baseMap==="openfreemap"){
+  ofmStyle()
+    .then(st=>{try{startMap(st)}catch{/* Use the local schematic when WebGL is unavailable. */}})
+    .catch(()=>{baseMap="gsi";saveBase();try{startMap(rasterStyle())}catch{/* Use the local schematic when WebGL is unavailable. */}});
+}else{
+  try{startMap(rasterStyle())}catch{/* Use the local schematic when WebGL is unavailable. */}
+}
+}
+const emptyFC=()=>({type:"FeatureCollection",features:[]});
+const pinSources=()=>({"store-pins":{type:"geojson",data:emptyFC()},"selected-pin":{type:"geojson",data:emptyFC()}});
+const pinLayers=()=>[
+  {id:"pins-selected",type:"circle",source:"selected-pin",paint:{"circle-radius":21,"circle-opacity":0,"circle-stroke-color":"#9d222b","circle-stroke-width":3}},
+  {id:"pins-circle",type:"circle",source:"store-pins",paint:{"circle-radius":17,"circle-color":["match",["get","kind"],"play","#543e84","retail","#195a48","group","#272d37","#22466d"],"circle-stroke-color":"#ffffff","circle-stroke-width":2}},
+  {id:"pins-label",type:"symbol",source:"store-pins",layout:{"text-field":["get","label"],"text-font":["Noto Sans Bold"],"text-size":11,"text-allow-overlap":true,"text-ignore-placement":true},paint:{"text-color":"#ffffff"}}
+];
+const RASTER_KEYS=["gsi","osm","opentopomap"];
+function rasterStyle(){
+  return {version:8,glyphs:"https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    sources:{
+      gsi:{type:"raster",tiles:["https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png"],tileSize:256,maxzoom:18,attribution:"国土地理院タイル"},
+      osm:{type:"raster",tiles:["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],tileSize:256,maxzoom:19,attribution:"© OpenStreetMap contributors"},
+      opentopomap:{type:"raster",tiles:["https://a.tile.opentopomap.org/{z}/{x}/{y}.png","https://b.tile.opentopomap.org/{z}/{x}/{y}.png","https://c.tile.opentopomap.org/{z}/{x}/{y}.png"],tileSize:256,maxzoom:17,attribution:"© OpenStreetMap contributors, SRTM / © OpenTopoMap (CC-BY-SA)"},
+      ...pinSources()},
+    layers:[...RASTER_KEYS.map(k=>({id:k,type:"raster",source:k,layout:{visibility:baseMap===k?"visible":"none"}})),...pinLayers()]};
+}
+async function ofmStyle(){
+  const res=await fetch(OFM_STYLE_URL);
+  if(!res.ok)throw new Error("openfreemap style");
+  const json=await res.json();
+  Object.assign(json.sources,pinSources());
+  json.layers.push(...pinLayers());
+  return json;
+}
+function startMap(style){
+map=new maplibregl.Map({container:els.tiles,style,bounds:region,fitBoundsOptions:{padding:48},minZoom:3,maxZoom:18,attributionControl:false,dragRotate:false,pitchWithRotate:false,scrollZoom:false});
 map.touchZoomRotate.disableRotation();map.addControl(new maplibregl.NavigationControl({showCompass:false}),"top-right");
+// Re-apply the pin data whenever a style finishes loading: a base-map
+// switch that swaps the whole style (OpenFreeMap) recreates the pin
+// sources empty, and this restores the pins and the selection ring.
+map.on("style.load",()=>{updatePinSource();updateSelectedPin();});
+// Base-map switch (top-left select). Raster-to-raster only flips layer
+// visibility; switching to or from OpenFreeMap swaps the whole style
+// and re-adds the pin layers, with the data restored on style.load.
+let baseControl=null,swapSeq=0;
+function renderAttribution(){
+  const tail=" ／ 地図ライブラリ: MapLibre GL JS ／ 店舗は架空のサンプルです";
+  if(baseMap==="osm")els.source.replaceChildren("出典：",node("a","© OpenStreetMap contributors",{href:"https://www.openstreetmap.org/copyright",target:"_blank",rel:"noopener noreferrer"}),tail);
+  else if(baseMap==="opentopomap")els.source.replaceChildren("出典：地図データ ",node("a","© OpenStreetMap contributors",{href:"https://www.openstreetmap.org/copyright",target:"_blank",rel:"noopener noreferrer"}),"、SRTM ／ 地図表示 ",node("a","© OpenTopoMap (CC-BY-SA)",{href:"https://opentopomap.org/about",target:"_blank",rel:"noopener noreferrer"}),tail);
+  else if(baseMap==="openfreemap")els.source.replaceChildren("出典：",node("a","OpenFreeMap",{href:"https://openfreemap.org",target:"_blank",rel:"noopener noreferrer"})," ",node("a","© OpenMapTiles",{href:"https://openmaptiles.org",target:"_blank",rel:"noopener noreferrer"})," ／ データ ",node("a","OpenStreetMap",{href:"https://www.openstreetmap.org/copyright",target:"_blank",rel:"noopener noreferrer"}),tail);
+  else els.source.replaceChildren("出典：",node("a","国土地理院タイル",{href:"https://maps.gsi.go.jp/development/ichiran.html",target:"_blank",rel:"noopener noreferrer"}),tail);
+}
+function setBase(next){
+  if(!BASEMAPS[next])return;
+  if(next===baseMap){baseControl?.sync();return}
+  const prev=baseMap,seq=++swapSeq;
+  baseMap=next;saveBase();baseControl?.sync();
+  if(next==="openfreemap"||prev==="openfreemap"){
+    const swap=st=>{if(seq!==swapSeq)return;map.setStyle(st);if(mapReady)renderAttribution();else probeBase()};
+    if(next==="openfreemap")ofmStyle().then(swap).catch(()=>{if(seq!==swapSeq)return;baseMap=prev;saveBase();baseControl?.sync()});
+    else swap(rasterStyle());
+  }else{
+    for(const k of RASTER_KEYS)map.setLayoutProperty(k,"visibility",k===next?"visible":"none");
+    if(mapReady)renderAttribution();else probeBase();
+  }
+}
+class BaseControl{
+  onAdd(){
+    const wrap=node("div",null,{class:"maplibregl-ctrl maplibregl-ctrl-group basemap-switch"});
+    const sel=node("select",null,{"aria-label":"地図の種類"});
+    for(const [key,def] of Object.entries(BASEMAPS)){
+      const o=node("option",def.label,{value:key});
+      if(key===baseMap)o.setAttribute("selected","");
+      sel.append(o);
+    }
+    sel.addEventListener("change",()=>setBase(sel.value));
+    this._sel=sel;wrap.append(sel);this._wrap=wrap;return wrap;
+  }
+  sync(){if(this._sel)this._sel.value=baseMap}
+  onRemove(){this._wrap.remove()}
+}
+baseControl=new BaseControl();
+map.addControl(baseControl,"top-left");
 let lastPinTap=0;
 function onPinTap(e){
   const stamp=e.originalEvent?e.originalEvent.timeStamp:0;
@@ -206,15 +302,22 @@ map.on("click","pins-circle",onPinTap);
 map.on("click","pins-label",onPinTap);
 map.on("mouseenter","pins-circle",()=>{map.getCanvas().style.cursor="pointer"});
 map.on("mouseleave","pins-circle",()=>{map.getCanvas().style.cursor=""});
-function reveal(){if(mapReady)return;mapReady=true;els.tiles.removeAttribute("aria-hidden");els.box.classList.add("live");els.source.replaceChildren("出典：",node("a","国土地理院タイル",{href:"https://maps.gsi.go.jp/development/ichiran.html",target:"_blank",rel:"noopener noreferrer"})," ／ 地図ライブラリ: MapLibre GL JS ／ 店舗は架空のサンプルです");els.fallback.replaceChildren();rebuildPins();updateSelection();if(!moveHooked){moveHooked=true;map.on("moveend",onMoveEnd);}syncFromMap()}
+function reveal(){if(mapReady)return;mapReady=true;els.tiles.removeAttribute("aria-hidden");els.box.classList.add("live");renderAttribution();els.fallback.replaceChildren();rebuildPins();updateSelection();if(!moveHooked){moveHooked=true;map.on("moveend",onMoveEnd);}syncFromMap()}
 let probeOk=false, settled=false;
 const probe=new Image(), [lon,lat]=[139.774,35.707], z=14, n=2**z, rad=lat*Math.PI/180;
 const tx=Math.floor((lon+180)/360*n),ty=Math.floor((1-Math.asinh(Math.tan(rad))/Math.PI)/2*n);
-probe.onload=()=>{probeOk=true;if(settled&&map.isSourceLoaded("gsi"))reveal()};
-probe.src="https://cyberjapandata.gsi.go.jp/xyz/pale/"+z+"/"+tx+"/"+ty+".png";
-map.on("idle",()=>{settled=true;if(probeOk&&map.isSourceLoaded("gsi"))reveal()});
-map.on("sourcedata",e=>{if(e.sourceId==="gsi"&&e.tile?.state==="loaded")reveal()});
-}catch{/* Use the local schematic when WebGL is unavailable. */}}
+const baseTile=key=>key==="osm"?"https://tile.openstreetmap.org/"+z+"/"+tx+"/"+ty+".png":key==="opentopomap"?"https://a.tile.opentopomap.org/"+z+"/"+tx+"/"+ty+".png":"https://cyberjapandata.gsi.go.jp/xyz/pale/"+z+"/"+tx+"/"+ty+".png";
+const baseReady=()=>baseMap==="openfreemap"?map.isStyleLoaded():map.isSourceLoaded(baseMap);
+function probeBase(){
+  probeOk=false;
+  if(baseMap==="openfreemap"){fetch(OFM_STYLE_URL).then(r=>{if(r.ok){probeOk=true;if(settled&&baseReady())reveal()}}).catch(()=>{})}
+  else probe.src=baseTile(baseMap);
+}
+probe.onload=()=>{probeOk=true;if(settled&&baseReady())reveal()};
+probeBase();
+map.on("idle",()=>{settled=true;if(probeOk&&baseReady())reveal()});
+map.on("sourcedata",e=>{if((e.sourceId===baseMap||(baseMap==="openfreemap"&&e.sourceId==="openmaptiles"))&&e.tile?.state==="loaded")reveal()});
+}
 let mapRequested=false;
 function loadMap(){if(mapRequested)return;mapRequested=true;const css=node("link",null,{rel:"stylesheet",href:"https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css"});document.head.append(css);const js=node("script",null,{src:"https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"});js.onload=()=>{if(css.sheet)liveMap();else css.onload=liveMap};document.head.append(js)}
 function setRows(next){rows=next;refresh();}
