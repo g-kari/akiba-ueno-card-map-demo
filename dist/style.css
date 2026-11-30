@@ -118,8 +118,6 @@ select:focus-visible{outline:3px solid #146ea1;outline-offset:2px}
 #cms-pin{position:absolute;width:30px;height:30px;background:var(--accent);border:2px solid #fff;box-shadow:0 1px 4px #1116;border-radius:50% 50% 50% 6px;transform:translate(-50%,-92%) rotate(-12deg);pointer-events:none;z-index:2}
 #cms-pin-coords{font-size:.8rem;color:var(--dim);margin:.35rem 0 0;font-variant-numeric:tabular-nums;min-height:1.3em}
 
-/* Base-map switch (地理院 / OSM) over the live map, top-left. */
-.maplibregl-ctrl-group.basemap-switch{display:flex}
-.maplibregl-ctrl-group.basemap-switch button{width:auto;height:auto;min-width:56px;min-height:40px;padding:0 .65rem;font-size:.8rem;font-weight:700;background:#fff;color:var(--ink);transition:background-color .18s ease,color .18s ease}
-.maplibregl-ctrl-group.basemap-switch button + button{border-left:1px solid var(--line)}
-.maplibregl-ctrl-group.basemap-switch button[aria-pressed="true"]{background:#171a21;color:#fff}
+/* Base-map switch (select) over the live map, top-left. */
+.maplibregl-ctrl-group.basemap-switch select{min-height:40px;max-width:11.5rem;padding:0 .5rem;font:inherit;font-size:.85rem;font-weight:700;background:#fff;color:var(--ink);border:0;border-radius:4px;cursor:pointer;transition:background-color .18s ease}
+.maplibregl-ctrl-group.basemap-switch select:hover{background:#ebedf0}
