@@ -14,6 +14,6 @@ assert.throws(()=>spec.validate({...seed[0],type:"__proto__"}),/店舗タイプ/
 assert.throws(()=>spec.parse('{"version":2,"stores":[]}'),/JSON/);
 assert.equal(new URL(spec.links(seed[0]).place).searchParams.get("query"),"35.7002,139.7708");
 assert.equal(new URL(spec.links(seed[0]).directions).searchParams.get("travelmode"),"walking");
-assert.equal(spec.groups(seed).length,10994);
+assert.equal(spec.groups(seed).length,11000);
 assert.deepEqual(spec.groups([seed[0],{...seed[0],id:"99999"}]).map(g=>g.length),[2]);
 console.log("16 checks passed");

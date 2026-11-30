@@ -1,16 +1,24 @@
 "use strict";
-// Generates the fictional seed dataset: TOTAL stores in dist/stores.csv and
-// the matching D1 reseed migration. All names and coordinates are synthetic
-// (template combinations around real station locations) — nothing is copied
-// from real store directories, so the dataset carries no third-party data
-// license. Deterministic: mulberry32 with a fixed seed, so re-running
-// reproduces the exact same dataset.
+// Maintains the fictional seed dataset in dist/stores.csv and its D1
+// migrations. Names, stations, areas and types are curated in the CSV
+// itself (the source form); this script re-derives only the coordinates
+// of the generated rows and rewrites the migrations to match. All names
+// and coordinates are synthetic — nothing is copied from real store
+// directories, so the dataset carries no third-party data license.
+// Deterministic: mulberry32 with a fixed seed and a fixed sampling
+// order, so re-running reproduces the exact same dataset (idempotent).
+//
+// Spread: a 2D gaussian around each station (sigma 3.2 km, radius
+// clamped to 10 km), so pins thin out naturally with distance instead of
+// filling a hard-edged square, plus a deterministic rotation nudge that
+// keeps same-station points ~25 m apart so pins do not stack. The first
+// HANDWRITTEN rows are the hand-written stores of
+// migrations/0001_init.sql and keep their coordinates.
 import { readFileSync, writeFileSync } from "node:fs";
 import { STATIONS, STATION_POINTS } from "./src/store-validation.mjs";
 
 const TOTAL = 11000;
-const AREAS = {"札幌":"札幌市中央区","旭川":"旭川市","仙台":"仙台市青葉区","盛岡":"盛岡市","秋田":"秋田市","山形":"山形市","福島":"福島市","宇都宮":"宇都宮市","高崎":"高崎市","新潟":"新潟市中央区","長野":"長野市","金沢":"金沢市","秋葉原":"千代田区","御徒町":"台東区","上野":"台東区","東京":"千代田区","新宿":"新宿区","渋谷":"渋谷区","池袋":"豊島区","横浜":"横浜市西区","川崎":"川崎市川崎区","千葉":"千葉市中央区","大宮":"さいたま市大宮区","静岡":"静岡市葵区","名古屋":"名古屋市中村区","京都":"京都市下京区","大阪":"大阪市北区","難波":"大阪市中央区","神戸":"神戸市中央区","岡山":"岡山市北区","広島":"広島市南区","松山":"松山市","高知":"高知市","博多":"福岡市博多区","小倉":"北九州市小倉北区","熊本":"熊本市西区","鹿児島中央":"鹿児島市","那覇":"那覇市"};
-const TOKYO = new Set(["秋葉原", "御徒町", "上野", "東京", "新宿", "渋谷", "池袋"]);
+const HANDWRITTEN = 9;
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -23,59 +31,51 @@ function mulberry32(seed) {
 }
 const rand = mulberry32(20261127);
 
-// Existing hand-written rows stay as the first entries (ids renumbered to
-// the 5-digit scheme); the rest is generated.
 const csvPath = new URL("./dist/stores.csv", import.meta.url);
 const [, ...lines] = readFileSync(csvPath, "utf8").trim().split(/\r?\n/);
-const rows = lines.map((line, i) => {
+const rows = lines.map((line) => {
   const [id, name, station, area, type, lon, lat] = line.split(",");
-  return { id: String(i + 1).padStart(5, "0"), name, station, area, type, lon: Number(lon), lat: Number(lat) };
-});
-
-const cores = ["カード", "トレカ", "デュエル", "ホビー", "ゲーム", "コレクション", "パック", "デッキ"];
-const suffixes = ["工房", "スタンド", "ベース", "ラボ", "マーケット", "キオスク", "アトリエ", "ライブラリ", "ガレージ", "デスク", "ラウンジ", "テラス", "ボックス", "売店", "書架", "堂", "店", "本舗", "屋", "城"];
-const mods = ["", "駅前", "中央", "東", "西", "南", "北", "新"];
-const places = ["隠れ家", "基地", "集会所", "横丁", "小径"];
-function namePool(st) {
-  const pool = [];
-  for (const m of mods) for (const c of cores) for (const s of suffixes) pool.push(m + st + c + s);
-  for (const c of cores) for (const s of suffixes) pool.push(c + s + " " + st);
-  for (const c of cores) for (const p of places) pool.push(st + c + "の" + p);
-  // Deterministic shuffle.
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  return pool;
-}
-
-// Weighted distribution: Tokyo stations get double weight.
-const weights = STATIONS.map((st) => (TOKYO.has(st) ? 2 : 1));
-const totalWeight = weights.reduce((a, b) => a + b, 0);
-const remaining = TOTAL - rows.length;
-const counts = weights.map((w) => Math.floor((remaining * w) / totalWeight));
-while (counts.reduce((a, b) => a + b, 0) < remaining) {
-  counts[counts.indexOf(Math.max(...counts))] += 1;
-}
-
-const usedNames = new Set(rows.map((r) => r.name));
-let n = rows.length;
-STATIONS.forEach((st, si) => {
-  const pool = namePool(st);
-  const [slat, slon] = STATION_POINTS[st];
-  let pi = 0;
-  for (let k = 0; k < counts[si]; k++) {
-    let name = pool[pi++];
-    while (usedNames.has(name)) name = pool[pi++];
-    usedNames.add(name);
-    n += 1;
-    const type = n % 10 < 6 ? "shop" : n % 10 < 8 ? "play" : "retail";
-    const lat = Number((slat + (rand() * 2 - 1) * 0.045).toFixed(4));
-    const lon = Number((slon + (rand() * 2 - 1) * 0.055).toFixed(4));
-    rows.push({ id: String(n).padStart(5, "0"), name, station: st, area: AREAS[st], type, lon, lat });
-  }
+  return { id, name, station, area, type, lon: Number(lon), lat: Number(lat) };
 });
 if (rows.length !== TOTAL) throw new Error("row count " + rows.length);
+
+const KM_PER_DEG = 111.32;
+const SPREAD_SIGMA_KM = 3.2;
+const SPREAD_MAX_KM = 10;
+const MIN_SEP_KM = 0.025;
+// Sampling order is fixed (STATIONS order, CSV order within a station)
+// so the rand stream — and therefore the result — is reproducible.
+for (const st of STATIONS) {
+  const [slat, slon] = STATION_POINTS[st];
+  const cosLat = Math.cos((slat * Math.PI) / 180);
+  const placed = [];
+  for (const r of rows.slice(HANDWRITTEN)) {
+    if (r.station !== st) continue;
+    // Gaussian spread via Box-Muller (two rand() calls per store).
+    const u1 = Math.max(rand(), 1e-12), u2 = rand();
+    const mag = Math.sqrt(-2 * Math.log(u1)) * SPREAD_SIGMA_KM;
+    let dLatKm = mag * Math.cos(2 * Math.PI * u2);
+    let dLonKm = mag * Math.sin(2 * Math.PI * u2);
+    const rKm = Math.hypot(dLatKm, dLonKm);
+    if (rKm > SPREAD_MAX_KM) { const s = SPREAD_MAX_KM / rKm; dLatKm *= s; dLonKm *= s; }
+    let lat = 0, lon = 0;
+    for (let attempt = 0; ; attempt++) {
+      lat = Number((slat + dLatKm / KM_PER_DEG).toFixed(5));
+      lon = Number((slon + dLonKm / (KM_PER_DEG * cosLat)).toFixed(5));
+      const clash = placed.some(([plat, plon]) => {
+        const dy = (plat - lat) * KM_PER_DEG, dx = (plon - lon) * KM_PER_DEG * cosLat;
+        return dx * dx + dy * dy < MIN_SEP_KM * MIN_SEP_KM;
+      });
+      if (!clash || attempt >= 40) break;
+      const c = Math.cos(0.35), s = Math.sin(0.35);
+      const nLat = dLatKm * c - dLonKm * s, nLon = dLatKm * s + dLonKm * c;
+      dLatKm = nLat; dLonKm = nLon;
+    }
+    placed.push([lat, lon]);
+    r.lat = lat;
+    r.lon = lon;
+  }
+}
 
 const esc = (s) => String(s).replaceAll("'", "''");
 writeFileSync(csvPath, "id,name,station,area,type,lon,lat\n" + rows.map((r) => [r.id, r.name, r.station, r.area, r.type, r.lon, r.lat].join(",")).join("\n") + "\n");
@@ -90,6 +90,21 @@ writeFileSync(new URL("./migrations/0003_seed_11000.sql", import.meta.url),
   "-- Reseed with the generated fictional dataset (11,000 stores nationwide).\n" +
   "-- Generated by generate-stores.mjs; dist/stores.csv is the source form.\n" +
   "DELETE FROM stores;\n" + batches.join("\n") + "\n");
+
+// Production redistribution: coordinates only, and only for generated
+// rows that no admin has touched (updated_by IS NULL), so stores
+// registered or edited through the management UI / webhook keep their
+// data. Fresh databases do not need this (0003 already carries the new
+// coordinates); it exists so an already-seeded database is redistributed
+// in place.
+const updates = rows.slice(HANDWRITTEN).map((r) =>
+  `UPDATE stores SET lat=${r.lat}, lon=${r.lon} WHERE id='${r.id}' AND updated_by IS NULL;`);
+writeFileSync(new URL("./migrations/0006_redistribute_seed.sql", import.meta.url),
+  "-- Redistribute the generated seed stores (coordinates only).\n" +
+  "-- Generated by generate-stores.mjs. Touches only generated seed rows\n" +
+  "-- that no admin has edited (updated_by IS NULL); every other row and\n" +
+  "-- every other column is preserved.\n" +
+  updates.join("\n") + "\n");
 
 const groups = new Set(rows.map((r) => r.lon + "," + r.lat)).size;
 console.log(JSON.stringify({ total: rows.length, stations: STATIONS.length, coordGroups: groups }));
